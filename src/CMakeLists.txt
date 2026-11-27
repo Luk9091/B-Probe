@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-set(CMAKE_BUILD_TYPE DEBUG)
+# set(CMAKE_BUILD_TYPE DEBUG)
 
 set(PICO_BOARD pico)
 
@@ -19,12 +19,22 @@ add_executable(${PROJECT_NAME}
     main.c
     MLX90395/mlx90395.c
     I2C/i2c.c
+    BProbe/bprobe.c
+    CLI/cli.c
+
+    Soft_I2C/soft_i2c.c
+    MCP23017/mcp23017.c
 )
 
 include_directories(${PROJECT_NAME} PRIVATE
     .
     MLX90395
     I2C
+    BProbe
+    CLI
+
+    Soft_I2C
+    MCP23017
 )
 
 # pico_generate_pio_header(${PROJECT_NAME}
@@ -41,5 +51,5 @@ target_link_libraries(${PROJECT_NAME}
     hardware_i2c
 )
 
-pico_enable_stdio_usb(${PROJECT_NAME}  0)
-pico_enable_stdio_uart(${PROJECT_NAME} 1)
+pico_enable_stdio_usb(${PROJECT_NAME}  1)
+pico_enable_stdio_uart(${PROJECT_NAME} 0)

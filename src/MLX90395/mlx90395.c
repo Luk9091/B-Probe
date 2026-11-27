@@ -1,8 +1,8 @@
 #include "mlx90395.h"
+#include "mlx90395_regMap.h"
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <errno.h>
 #include <pico/error.h>
 #include <hardware/i2c.h>
 #include "i2c.h"
@@ -11,19 +11,6 @@
 
 #define COMMAND_STATUS_ADDRESS 0x40
 
-typedef enum {
-    START_BURST_MODE            = 0x01 << 4,
-    START_WOC_MODE              = 0x02 << 4,
-    START_SINGLE_MEASURE_MODE   = 0x03 << 4,
-    READ_MEASURMENTS            = 0x04 << 4,
-    SPI_READ_REGISTER           = 0x05 << 4,
-    SPI_WRITE_REGISTER          = 0x06 << 4,
-    EXIT_MODE                   = 0x08 << 4,
-    READ_VOLTAGE                = 0x0C << 4,
-    MEMORY_RECAL                = 0x0D << 4,
-    MEMORY_STORE                = 0x0E << 4,
-    RESET                       = 0x0F << 4,
-} MLX90395_COMMANDS_t;
 
 
 static error_t MLX90395_readMultipleRegisters(uint channel, MLX90395_range_t devAddress, uint8_t address, uint16_t *data, const uint size, bool skipRegAddr){
@@ -51,7 +38,7 @@ static error_t MLX90395_writeRegister(uint channel, MLX90395_range_t devAddress,
     i2c_inst_t* i2c = I2C_getChannelInstance(channel);
     address = address << 1;
     uint8_t toSend[3] = {address, data >> 8, data};
-    error_t errorCode = i2c_write_timeout_per_char_us(i2c, devAddress, toSend, 3, true, I2C_TIMEOUT);
+    error_t errorCode = i2c_write_timeout_per_char_us(i2c, devAddress, toSend, 3, false, I2C_TIMEOUT);
     return errorCode;
 }
 
@@ -59,7 +46,7 @@ static error_t MLX90395_writeCommand(uint channel, MLX90395_range_t devAddress, 
     i2c_inst_t* i2c = I2C_getChannelInstance(channel);
 
     uint8_t toSend[2] = {COMMAND_STATUS_ADDRESS << 1, command};
-    error_t errorCode = i2c_write_timeout_per_char_us(i2c, devAddress, toSend, 2, true, I2C_TIMEOUT);
+    error_t errorCode = i2c_write_timeout_per_char_us(i2c, devAddress, toSend, 2, false, I2C_TIMEOUT);
     return errorCode;
 }
 
@@ -85,9 +72,9 @@ static MLX90395_reads_t MLX90395_convertRawReadToReads(uint16_t *recv){
     MLX90395_reads_t reads = {
         .status         = *(recv + 0) >> 8,
         .crc            = *(recv + 0) >> 0,
-        .magnetic.x     = *(recv + 1),
-        .magnetic.y     = *(recv + 2),
-        .magnetic.z     = *(recv + 3),
+        .magnetic.x     = (int16_t)*(recv + 1),
+        .magnetic.y     = (int16_t)*(recv + 2),
+        .magnetic.z     = (int16_t)*(recv + 3),
         .temperature    = *(recv + 4),
         .voltage        = *(recv + 5)
     };
@@ -95,26 +82,79 @@ static MLX90395_reads_t MLX90395_convertRawReadToReads(uint16_t *recv){
     return reads;
 }
 
+error_t MLX90395_setMode(uint channel, MLX90395_range_t range, MLX90395_COMMANDS_t mode, uint axis){
+    return MLX90395_writeCommand(channel, range, mode | (axis & 0x0F));
+}
+
 MLX90395_reads_t MLX90395_readMeasurements(uint channel, MLX90395_range_t range){
-    uint16_t recv[sizeof(MLX90395_reads_t) / 2] = {0};
-    I2C_initChannel(channel);
-    MLX90395_readMultipleRegisters(channel, range, COMMAND_STATUS_ADDRESS, recv, sizeof(MLX90395_reads_t), false);
-    I2C_deinitChannel(channel);
+    uint16_t recv[6] = {0};
+    MLX90395_readMultipleRegisters(channel, range, COMMAND_STATUS_ADDRESS, recv, 12, false);
 
     return MLX90395_convertRawReadToReads(recv);
 }
 
 MLX90395_reads_t MLX90395_singleMeasure(uint channel, MLX90395_range_t range, uint8_t measureAxis){
     I2C_initChannel(channel);
-    error_t errorCode = MLX90395_writeCommand(channel, range, START_SINGLE_MEASURE_MODE | (measureAxis & 0x0F));
+    error_t errorCode = MLX90395_setMode(channel, range, START_SINGLE_MEASURE_MODE, MLX90395_AXIS_ALL);
 
     MLX90395_reads_t reads = {0, 0, 0, 0, 0};
     if (errorCode >= 0){
-        sleep_ms(20);
-        uint16_t recv[sizeof(MLX90395_reads_t) / 2] = {0};
-        MLX90395_readMultipleRegisters(channel, range, COMMAND_STATUS_ADDRESS, recv, sizeof(MLX90395_reads_t), true);
-        reads = MLX90395_convertRawReadToReads(recv);
+        reads = MLX90395_readMeasurements(channel, range);
     }
     I2C_deinitChannel(channel);
     return reads;
+}
+
+
+error_t MLX90395_setHardwareOffset(uint channel, MLX90395_range_t range, MLX90395_axis_t offset){
+    I2C_initChannel(channel);
+    error_t error = MLX90395_writeCommand(channel, range, EXIT_MODE);
+    if (error < 0){
+        I2C_deinitChannel(channel);
+        return error;
+    }
+
+    MLX90395_writeRegister(channel, range, REG_OFFSET_X,     offset.x);
+    MLX90395_writeRegister(channel, range, REG_OFFSET_Y,     offset.y);
+    MLX90395_writeRegister(channel, range, REG_OFFSET_Z,     offset.z);
+
+    I2C_deinitChannel(channel);
+    return PICO_ERROR_NONE;
+}
+
+
+error_t MLX90395_enableTcmpAndOffset(uint channel, MLX90395_range_t range, bool enable) {
+    I2C_initChannel(channel);
+
+    uint16_t conf2 = 0;
+    error_t err = MLX90395_readRegister(channel, range, REG_CONF2, &conf2);
+    if (err < 0) {
+        I2C_deinitChannel(channel);
+        return err;
+    }
+
+    if (enable){
+        conf2 |= CONF2_TCMP_EN_BIT;
+    } else {
+        conf2 &= ~(CONF2_TCMP_EN_BIT);
+    }
+    err = MLX90395_writeRegister(channel, range, REG_CONF2, conf2);
+
+    I2C_deinitChannel(channel);
+    return (err < 0) ? err : PICO_ERROR_NONE;
+}
+
+
+error_t MLX90395_readReg(uint channel, MLX90395_range_t range, uint8_t address, uint16_t *data) {
+    I2C_initChannel(channel);
+    error_t err = MLX90395_readRegister(channel, range, address, data);
+    I2C_deinitChannel(channel);
+    return err;
+}
+
+error_t MLX90395_writeReg(uint channel, MLX90395_range_t range, uint8_t address, uint16_t data) {
+    I2C_initChannel(channel);
+    error_t err = MLX90395_writeRegister(channel, range, address, data);
+    I2C_deinitChannel(channel);
+    return err;
 }

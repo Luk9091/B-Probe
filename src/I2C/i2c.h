@@ -5,7 +5,7 @@
 #include "hardware/i2c.h"
 
 #define I2C i2c0
-#define I2C_SPEED (100e3)
+#define I2C_SPEED (600e3)
 #define I2C_SDA_PIN 4
 #define I2C_SCL_PIN 5
 
@@ -35,12 +35,8 @@ static inline void I2C_deinitChannel(uint channel){
     i2c_deinit(I2C_getChannelInstance(channel));
     gpio_deinit(sda);
     gpio_deinit(scl);
-    // gpio_put(sda, 1);
-    // gpio_put(scl, 1);
-    // gpio_set_dir(sda, GPIO_OUT);
-    // gpio_set_dir(scl, GPIO_OUT);
-    // gpio_set_function((channel * 2) + 0, GPIO_FUNC_SIO);
-    // gpio_set_function((channel * 2) + 1, GPIO_FUNC_SIO);
 }
+
+uint I2C_scan(uint channel);
 
 #endif
