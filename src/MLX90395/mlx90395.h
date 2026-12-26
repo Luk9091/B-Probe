@@ -59,7 +59,7 @@ MLX90395_reads_t MLX90395_singleMeasure(uint channel, MLX90395_range_t range, ui
 
 
 static inline void MLX90395_printMagnetics(MLX90395_axis_t magnetic){
-    printf("Magnetic field: %iuT, %iuT, %iuT\n", magnetic.x, magnetic.y, magnetic.x);
+    printf("Magnetic field: %iuT, %iuT, %iuT\n", magnetic.x, magnetic.y, magnetic.z);
 }
 
 static inline void MLX90395_printMeasurements(MLX90395_reads_t reads){
